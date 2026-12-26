@@ -116,3 +116,7 @@ uv run python -m pytest -q
 dualnet is a script rather than an `.exe` because Smart App Control blocks
 unsigned programs, while the python.org build is signed. For the same reason, run
 the tests with `python -m pytest`: the `pytest.exe` that uv creates is unsigned.
+
+## License
+
+[MIT](LICENSE)

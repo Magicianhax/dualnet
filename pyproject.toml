@@ -3,6 +3,8 @@ name = "dualnet"
 version = "0.1.0"
 description = "Use Ethernet and Wi-Fi at the same time on Windows"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 [dependency-groups]
