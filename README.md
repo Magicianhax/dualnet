@@ -63,6 +63,9 @@ and a phone hotspot. Ethernet and Wi-Fi from the same router share one line.
   again. Switch dualnet off for those.
 - **Hotspots use mobile data.** dualnet sends part of your traffic over every
   link that is online.
+- **Some apps remember dualnet's address.** Claude Code sessions in Claude Desktop,
+  for example, lose their connection when you switch dualnet off. Restart those
+  apps, or switch it back on.
 
 ## How it works
 

@@ -15,6 +15,7 @@ import ctypes
 import ctypes.wintypes as wt
 import ipaddress
 import json
+import logging
 import os
 import socket
 import struct
@@ -22,8 +23,11 @@ import sys
 import threading
 import time
 import winreg
+from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
+
+log = logging.getLogger("dualnet")
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 iphlpapi = ctypes.WinDLL("iphlpapi")
@@ -572,23 +576,79 @@ def render(addr, links, prev):
 CTRL_HANDLER = ctypes.WINFUNCTYPE(wt.BOOL, wt.DWORD)
 
 
+CRASH_LIMIT, CRASH_WINDOW = 5, 10  # crashes within this many seconds
+LISTEN_CHECK = 1  # seconds
+
+
 class Engine:
     """The proxy on a background event loop, switchable on and off from any
-    thread. Link discovery runs from creation, so links show while off."""
+    thread. Link discovery runs from creation, so links show while off.
+
+    Windows sends everything to the proxy while it is on, so it must never be
+    dead and still count as on: it recovers from crashes on the same address,
+    and gives the Windows setting back when it can't."""
 
     def __init__(self, port=8080, system_proxy=True):
         self.port, self.system_proxy = port, system_proxy
         self.pool = Pool()
         self.server = None
+        self.bound = port  # the real port once on, when port is 0
         self.loop = asyncio.new_event_loop()
-        threading.Thread(target=self.loop.run_forever, daemon=True, name="dualnet").start()
+        threading.Thread(target=self._run, daemon=True, name="dualnet").start()
         self._call(self._discover())
+
+    def _run(self):
+        crashes = deque(maxlen=CRASH_LIMIT)
+        while True:
+            try:
+                return self.loop.run_forever()
+            except Exception:
+                # asyncio can raise out of the loop itself, for example when a
+                # connection is cancelled while its result arrives. The loop is
+                # still intact, so running it again keeps open connections.
+                log.exception("proxy crashed, resuming")
+            crashes.append(time.monotonic())
+            if len(crashes) == CRASH_LIMIT and crashes[-1] - crashes[0] < CRASH_WINDOW:
+                self._give_up()
+                crashes.clear()
+                time.sleep(LISTEN_CHECK)
+
+    def _give_up(self):
+        log.error("proxy keeps failing, switching off")
+        if self.server:
+            self.server.close()
+            self.server = None
+        if self.system_proxy:
+            restore_system_proxy()
+
+    async def _keep_listening(self):
+        """asyncio closes the listening socket for good when one accept fails."""
+        while True:
+            await asyncio.sleep(LISTEN_CHECK)
+            if self.server and self.server.sockets[0].fileno() == -1:
+                log.error("proxy stopped listening, reopening")
+                try:
+                    server = await self._listen(self.bound)
+                except OSError:
+                    log.exception("reopening failed")
+                    self._give_up()
+                    continue
+                if self.server:
+                    self.server = server
+                else:  # switched off meanwhile
+                    server.close()
+
+    async def _listen(self, port):
+        return await asyncio.start_server(
+            lambda r, w: handle(r, w, self.pool), "127.0.0.1", port, limit=1 << 18
+        )
 
     def _call(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(15)
 
     async def _discover(self):
         self.pool.spawn(self.pool.run())
+        self.pool.spawn(self._keep_listening())
 
     @property
     def on(self):
@@ -596,8 +656,7 @@ class Engine:
 
     @property
     def addr(self):
-        port = self.server.sockets[0].getsockname()[1] if self.server else self.port
-        return f"127.0.0.1:{port}"
+        return f"127.0.0.1:{self.bound if self.server else self.port}"
 
     def start(self):
         """Raises OSError when the port is taken."""
@@ -609,9 +668,8 @@ class Engine:
     async def _start(self):
         if self.server:
             return
-        self.server = await asyncio.start_server(
-            lambda r, w: handle(r, w, self.pool), "127.0.0.1", self.port, limit=1 << 18
-        )
+        self.server = await self._listen(self.port)
+        self.bound = self.server.sockets[0].getsockname()[1]
         if self.system_proxy:
             enable_system_proxy(self.addr)
             asyncio.get_running_loop().run_in_executor(None, offer_wifi_setup)

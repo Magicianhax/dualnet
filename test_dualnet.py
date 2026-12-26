@@ -1,7 +1,10 @@
 import asyncio
 import gc
 import struct
+import threading
+from typing import Any
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -242,3 +245,108 @@ def test_engine_switches_on_and_off():
     assert engine.on and not engine.addr.endswith(":0")
     engine.stop()
     assert not engine.on
+
+
+# ── Crash recovery ───────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def windows_proxy(monkeypatch):
+    """Stands in for the real Windows setting: the address in use, or None."""
+    state = {"addr": None}
+    monkeypatch.setattr(dualnet, "enable_system_proxy", lambda addr: state.update(addr=addr))
+    monkeypatch.setattr(dualnet, "restore_system_proxy", lambda: state.update(addr=None))
+    monkeypatch.setattr(dualnet, "offer_wifi_setup", lambda: None)
+    monkeypatch.setattr(dualnet, "LISTEN_CHECK", 0.05)
+    return state
+
+
+def _fail_times(monkeypatch, loop: Any, name, times, error):
+    """Makes the loop's next socket calls raise. The event is set at the last."""
+    target = loop._proactor
+    real, left, done = getattr(target, name), iter(range(times)), threading.Event()
+
+    def flaky(*args):
+        turn = next(left, None)
+        if turn is None:
+            return real(*args)
+        if turn == times - 1:
+            done.set()
+        raise error
+
+    monkeypatch.setattr(target, name, flaky)
+    return done
+
+
+async def _tunnel(engine, echo_port):
+    host, port = engine.addr.split(":")
+    r, w = await asyncio.open_connection(host, int(port))
+    w.write(f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\n\r\n".encode())
+    assert (await r.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 200")
+    return r, w
+
+
+async def _echoes(r, w):
+    w.write(b"ping")
+    return await asyncio.wait_for(r.readexactly(4), 5) == b"ping"
+
+
+async def _until(condition):
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.02)
+
+
+async def test_crash_keeps_the_address_and_open_connections(windows_proxy, monkeypatch):
+    echo, echo_port = await _echo_server()
+    engine = dualnet.Engine(port=0)
+    engine.start()
+    addr = engine.addr
+    r, w = await _tunnel(engine, echo_port)
+    crashed = _fail_times(
+        monkeypatch, engine.loop, "select", 1, asyncio.InvalidStateError("invalid state")
+    )
+    engine.loop.call_soon_threadsafe(lambda: None)
+    await _until(crashed.is_set)
+    assert await _echoes(r, w)
+    r2, w2 = await _tunnel(engine, echo_port)
+    assert await _echoes(r2, w2)
+    assert engine.on and engine.addr == windows_proxy["addr"] == addr
+    engine.stop()
+    for thing in (w, w2, echo):
+        thing.close()
+
+
+async def test_failed_accept_reopens_the_same_address(windows_proxy, monkeypatch):
+    echo, echo_port = await _echo_server()
+    engine = dualnet.Engine(port=0)
+    engine.start()
+    addr, first = engine.addr, engine.server
+    failed = _fail_times(monkeypatch, engine.loop, "accept", 1, OSError(64, "network name is gone"))
+    r, w = await _tunnel(engine, echo_port)
+    await _until(failed.is_set)
+    await _until(lambda: engine.server is not first)
+    r2, w2 = await _tunnel(engine, echo_port)
+    assert await _echoes(r2, w2)
+    assert await _echoes(r, w)
+    assert engine.addr == windows_proxy["addr"] == addr
+    engine.stop()
+    for thing in (w, w2, echo):
+        thing.close()
+
+
+async def test_repeated_crashes_give_the_windows_setting_back(windows_proxy, monkeypatch):
+    echo, echo_port = await _echo_server()
+    engine = dualnet.Engine(port=0)
+    engine.start()
+    assert windows_proxy["addr"] == engine.addr
+    _fail_times(monkeypatch, engine.loop, "select", dualnet.CRASH_LIMIT, RuntimeError("broken"))
+    engine.loop.call_soon_threadsafe(lambda: None)
+    await _until(lambda: not engine.on)
+    await _until(lambda: windows_proxy["addr"] is None)
+    engine.start()  # and it can be switched on again
+    r, w = await _tunnel(engine, echo_port)
+    assert await _echoes(r, w)
+    engine.stop()
+    for thing in (w, echo):
+        thing.close()

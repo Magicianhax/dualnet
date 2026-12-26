@@ -255,6 +255,7 @@ class App:
 
     def refresh_chrome(self):
         on, t, s = self.engine.on, self.t, self.switch
+        self.shown_on = on
         w, h = self.px(44), self.px(24)
         s.delete("all")
         fill = GOOD if on else t["track"]
@@ -277,6 +278,9 @@ class App:
         winui.set_autostart(self.autostart.get(), LAUNCHER)
 
     def tick(self):
+        if self.shown_on and not self.engine.on:
+            self.error = "Switched off after repeated errors"
+            self.refresh_chrome()
         links = self.engine.pool.links
         for link in links:
             if link.name not in self.slots:
