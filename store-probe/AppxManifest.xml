@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap uap5 desktop desktop6 rescap">
+  <Identity Name="Magicianhax.dualnet.Probe" Publisher="CN=dualnet-probe" Version="1.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>dualnet probe</DisplayName>
+    <PublisherDisplayName>Magicianhax</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <!-- unvirtualized: property -->
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="Probe" Executable="dualnet-probe.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="dualnet probe" Description="dualnet probe" BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150.png" Square44x44Logo="Assets\Square44.png" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="dualnet-probe.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="dualnet-probe.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+        <desktop:Extension Category="windows.startupTask" Executable="dualnet-probe.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="dualnet" Enabled="false" DisplayName="dualnet probe" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <!-- unvirtualized: capability -->
+  </Capabilities>
+</Package>

@@ -1,0 +1,50 @@
+name: Store probe
+on:
+  push:
+    branches: [store-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and build
+        working-directory: store-probe
+        run: |
+          rustc --version
+          cargo clippy --release -- -D warnings
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Item target\release\dualnet-probe.exe | Select-Object Name, Length
+      - name: Package
+        shell: powershell
+        run: store-probe\pack.ps1 -Exe store-probe\target\release\dualnet-probe.exe -Out out -Staging "$env:RUNNER_TEMP\layout"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe
+          path: |
+            out
+            store-probe/Cargo.lock
+          retention-days: 7
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        variant: [basic, unvirtualized]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe
+          path: probe
+      - name: Try each change
+        shell: powershell
+        run: store-probe\test.ps1 -Variant ${{ matrix.variant }} -Dir "$env:GITHUB_WORKSPACE\probe\out"
