@@ -26,6 +26,9 @@ You need Windows 11. Windows 10 should work too, but it is untested.
 3. Accept the administrator prompt. It appears once, and stops Windows from
    dropping Wi-Fi while Ethernet is plugged in.
 
+The first time, dualnet switches itself on, which changes the Windows proxy
+setting. [Everything it changes](#what-it-changes-on-your-pc) can be undone.
+
 Closing the window leaves dualnet running in the tray. To stop it, right-click
 the tray icon and choose **Quit**.
 
@@ -107,6 +110,33 @@ the window.
 ```
 reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy" /v fMinimizeConnections /f
 ```
+
+### Uninstall
+
+1. Untick **Start with Windows**.
+2. Right-click the tray icon and choose **Quit**. This restores your proxy setting.
+3. Run the command above, and delete `dualnet.exe` and `%LOCALAPPDATA%\dualnet`.
+
+## Privacy
+
+dualnet collects nothing and has no server of its own. Your traffic goes straight
+to the sites and apps you use.
+
+To check that a link has internet access, it opens a connection to Cloudflare
+(1.1.1.1) and closes it without sending anything. If that fails, it tries Google
+(8.8.8.8), then Quad9 (9.9.9.9). They can see your IP address, as any site can.
+
+## Code signing policy
+
+Releases are not signed yet. This is the policy for signed releases:
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate
+by [SignPath Foundation](https://signpath.org).
+
+- Committer, reviewer and approver: [Magicianhax](https://github.com/Magicianhax)
+- Only files that GitHub Actions built from this repository are signed, and each
+  release is approved by hand.
+- [Privacy policy](#privacy)
 
 ## Development
 
