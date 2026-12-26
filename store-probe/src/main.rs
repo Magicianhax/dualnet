@@ -2,8 +2,6 @@
 //! dualnet needs. Built and run on GitHub only: it edits the proxy setting.
 //!
 //!     dualnet-probe <report file> <action> [args]
-//!
-//! `breakaway <action>` runs the action in a child outside the package.
 
 use std::io::Write as _;
 use std::mem::{size_of, zeroed};
@@ -16,14 +14,23 @@ use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, GlobalFree, HAND
 use windows_sys::Win32::NetworkManagement::IpHelper::GetBestInterface;
 use windows_sys::Win32::Networking::WinInet::*;
 use windows_sys::Win32::Networking::WinSock as ws;
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
 use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
-use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_DWORD, RegSetKeyValueW};
-use windows_sys::Win32::System::Threading::*;
-use windows_sys::Win32::System::WindowsProgramming::PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE;
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, RegSetKeyValueW,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
 const POLICY_KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy";
 const POLICY_VALUE: &str = "fMinimizeConnections";
+/// An ordinary per-user key. Windows should hide a packaged app's writes here
+/// from other programs, which shows that the package restrictions are active.
+const OWN_KEY: &str = r"Software\dualnet-probe";
 
 type Outcome = Result<String, String>;
 
@@ -33,7 +40,7 @@ fn main() {
         eprintln!("usage: dualnet-probe <report file> <action> [args]");
         process::exit(2);
     };
-    let outcome = run(report, action, rest);
+    let outcome = run(action, rest);
     let (word, text) = match &outcome {
         Ok(text) => ("ok", text),
         Err(text) => ("error", text),
@@ -51,17 +58,17 @@ fn main() {
     process::exit(i32::from(outcome.is_err()));
 }
 
-fn run(report: &str, action: &str, rest: &[String]) -> Outcome {
+fn run(action: &str, rest: &[String]) -> Outcome {
     let first = rest.first().map(String::as_str);
     match (action, first) {
-        ("identity", _) => Ok(package_name()),
+        ("identity", _) => Ok(format!("administrator={}", is_elevated())),
+        ("set-own-key", _) => write_zero(HKEY_CURRENT_USER, OWN_KEY),
         ("set-proxy", Some(server)) => write_proxy(Some(server)).and_then(|()| read_proxy()),
         ("clear-proxy", _) => write_proxy(None).and_then(|()| read_proxy()),
-        ("set-policy", _) => set_policy(),
+        ("set-policy", _) => write_zero(HKEY_LOCAL_MACHINE, POLICY_KEY),
         ("set-policy-elevated", _) => set_policy_elevated(),
         ("pin-socket", _) => pin_socket(),
         ("serve", Some(port)) => serve(port),
-        ("breakaway", Some(_)) => breakaway(report, rest),
         _ => Err("unknown action".into()),
     }
 }
@@ -81,6 +88,18 @@ fn package_name() -> String {
         0 => String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]),
         _ => "not packaged".into(),
     }
+}
+
+fn is_elevated() -> bool {
+    let mut token: HANDLE = null_mut();
+    let mut info = TOKEN_ELEVATION::default();
+    let mut size = size_of::<TOKEN_ELEVATION>() as u32;
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token);
+        GetTokenInformation(token, TokenElevation, (&raw mut info).cast(), size, &mut size);
+        CloseHandle(token);
+    }
+    info.TokenIsElevated != 0
 }
 
 // ── Windows proxy setting ───────────────────────────────────────────────────
@@ -161,12 +180,12 @@ fn read_proxy() -> Outcome {
 
 // ── Policy that keeps Wi-Fi connected ───────────────────────────────────────
 
-fn set_policy() -> Outcome {
+fn write_zero(root: HKEY, key: &str) -> Outcome {
     let zero = 0u32;
     let code = unsafe {
         RegSetKeyValueW(
-            HKEY_LOCAL_MACHINE,
-            wide(POLICY_KEY).as_ptr(),
+            root,
+            wide(key).as_ptr(),
             wide(POLICY_VALUE).as_ptr(),
             REG_DWORD,
             (&raw const zero).cast(),
@@ -266,56 +285,4 @@ fn serve(port: &str) -> Outcome {
         thread::sleep(Duration::from_millis(50));
     }
     Err("nobody connected".into())
-}
-
-// ── Leaving the package ─────────────────────────────────────────────────────
-
-fn breakaway(report: &str, action: &[String]) -> Outcome {
-    let exe = env::current_exe().map_err(|e| e.to_string())?;
-    let mut command = wide(&format!(
-        "\"{}\" \"{report}\" {}",
-        exe.display(),
-        action.join(" ")
-    ));
-    let policy = PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE;
-    unsafe {
-        let mut size = 0;
-        InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
-        let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
-        let list: LPPROC_THREAD_ATTRIBUTE_LIST = storage.as_mut_ptr().cast();
-        if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0
-            || UpdateProcThreadAttribute(
-                list,
-                0,
-                PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY as usize,
-                (&raw const policy).cast(),
-                size_of::<u32>(),
-                null_mut(),
-                null(),
-            ) == 0
-        {
-            return Err(last_error("breakaway attribute"));
-        }
-        let mut startup: STARTUPINFOEXW = zeroed();
-        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-        startup.lpAttributeList = list;
-        let mut child: PROCESS_INFORMATION = zeroed();
-        let started = CreateProcessW(
-            null(),
-            command.as_mut_ptr(),
-            null(),
-            null(),
-            0,
-            EXTENDED_STARTUPINFO_PRESENT,
-            null(),
-            null(),
-            (&raw const startup).cast(),
-            &mut child,
-        );
-        if started == 0 {
-            return Err(last_error("CreateProcess"));
-        }
-        CloseHandle(child.hThread);
-        wait(child.hProcess, "child")
-    }
 }
