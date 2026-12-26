@@ -1,0 +1,23 @@
+[project]
+name = "dualnet"
+version = "0.1.0"
+description = "Use Ethernet and Wi-Fi at the same time on Windows"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+# hypothesis 6.156+ ships a compiled extension that Smart App Control blocks.
+dev = ["pytest", "pytest-asyncio", "hypothesis<6.156"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pyright]
+typeCheckingMode = "basic"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
