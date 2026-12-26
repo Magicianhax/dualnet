@@ -1,0 +1,75 @@
+name: CI
+on:
+  push:
+    branches: [main, rust]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustc --version
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --locked -- --ignored
+      - name: Draw the pictures
+        run: cargo run --locked --example shots -- pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 7
+
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          cargo build --release --locked
+          mkdir dist && cp target/release/dualnet.exe target/release/dualnet-cli.exe dist/
+          cd dist && sha256sum *.exe | tee SHA256SUMS.txt && ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dualnet
+          path: dist
+
+  # Uses the real .exe the way a person would: click, browse, close, quit.
+  try-it:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dualnet
+          path: dist
+      - shell: powershell
+        run: tests\try-it.ps1 -Dir dist -Pictures pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures
+          retention-days: 7
