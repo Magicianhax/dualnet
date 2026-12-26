@@ -524,20 +524,22 @@ impl App {
             return None;
         }
         let control = unsafe { &*(lparam as *const NMCUSTOMDRAW) };
-        if control.dwDrawStage == CDDS_PREPAINT {
-            let cues = CDIS_FOCUS | CDIS_SHOWKEYBOARDCUES;
-            let focused = control.uItemState & cues == cues;
-            let checked = unsafe { SendMessageW(header.hwndFrom, BM_GETCHECK, 0, 0) } != 0;
-            draw::buffered(control.hdc, &control.rc, |hdc| {
-                let fonts = self.fonts.borrow();
-                let painter = self.painter(hdc, &fonts);
-                if header.hwndFrom == self.switch {
-                    painter.switch(&control.rc, checked, focused);
-                } else {
-                    painter.checkbox(&control.rc, "Start with Windows", checked, focused);
-                }
-            });
+        // Skipping the default at any earlier stage would skip this one too.
+        if control.dwDrawStage != CDDS_PREPAINT {
+            return Some(CDRF_DODEFAULT as LRESULT);
         }
+        let cues = CDIS_FOCUS | CDIS_SHOWKEYBOARDCUES;
+        let focused = control.uItemState & cues == cues;
+        let checked = unsafe { SendMessageW(header.hwndFrom, BM_GETCHECK, 0, 0) } != 0;
+        draw::buffered(control.hdc, &control.rc, |hdc| {
+            let fonts = self.fonts.borrow();
+            let painter = self.painter(hdc, &fonts);
+            if header.hwndFrom == self.switch {
+                painter.switch(&control.rc, checked, focused);
+            } else {
+                painter.checkbox(&control.rc, "Start with Windows", checked, focused);
+            }
+        });
         Some(CDRF_SKIPDEFAULT as LRESULT)
     }
 }

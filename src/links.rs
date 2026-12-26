@@ -402,18 +402,60 @@ mod tests {
         assert_eq!(link.state(), State::Offline);
     }
 
-    /// Needs the internet: `cargo test -- --ignored`
+    // These need the internet: `cargo test -- --ignored`
+
+    async fn real_link() -> Arc<Link> {
+        for link in Pool::default().rescan() {
+            link.check().await;
+            if link.state() == State::Online {
+                return link;
+            }
+        }
+        panic!("no link is online");
+    }
+
     #[tokio::test]
     #[ignore = "needs the internet"]
-    async fn real_links_reach_the_internet() {
-        let pool = Pool::default();
-        let found = pool.rescan();
-        assert!(!found.is_empty(), "no link found");
-        for link in &found {
-            link.check().await;
+    async fn two_links_share_real_connections() {
+        let real = real_link().await;
+        let twin = || {
+            let link = Link::new("twin", real.index, real.ip);
+            link.checked.store(true, Relaxed);
+            link.online.store(true, Relaxed);
+            Arc::new(link)
+        };
+        let (a, b) = (twin(), twin());
+        let pool = Pool::new(vec![a.clone(), b.clone()]);
+        let mut open = Vec::new();
+        for _ in 0..6 {
+            open.push(pool.dial("example.com", 443).await.unwrap());
         }
-        assert!(found.iter().any(|l| l.state() == State::Online));
-        let (_stream, lease) = pool.dial("example.com", 443).await.unwrap();
-        assert_eq!(lease.expect("went through a link").active(), 1);
+        assert_eq!((a.active(), b.active()), (3, 3));
+        for (stream, _) in &open {
+            assert_eq!(stream.local_addr().unwrap().ip(), a.ip);
+        }
+        drop(open);
+        assert_eq!((a.active(), b.active()), (0, 0));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the internet"]
+    async fn a_dead_link_hands_over_to_a_working_one() {
+        let good = real_link().await;
+        // Still marked online, but its address is no longer on this PC.
+        let dead = link("dead", true, 0);
+        let pool = Pool::new(vec![dead.clone(), good.clone()]);
+        for _ in 0..2 {
+            let (_stream, lease) = pool.dial("example.com", 443).await.unwrap();
+            assert_eq!(lease.unwrap().name, good.name);
+        }
+        assert_eq!((dead.active(), good.active()), (0, 0));
+        for _ in 0..100 {
+            if dead.state() == State::Offline {
+                return;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the dead link still counts as online");
     }
 }

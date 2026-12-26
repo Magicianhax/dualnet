@@ -13,20 +13,30 @@ use their combined speed.
 - The graph shows what each connection carried over the last minute.
 - If one connection drops, new traffic uses the other.
 - It runs from the tray and can start with Windows.
-- It needs Python and nothing else: no packages, drivers or account.
+- It is one small `.exe`: no installer, driver or account.
 
 ## Install
 
-You need Windows 11 and [Python 3.12 or newer](https://www.python.org/downloads/windows/).
-Windows 10 should work too, but it is untested.
+You need Windows 11. Windows 10 should work too, but it is untested.
 
-1. [Download the ZIP](https://github.com/Magicianhax/dualnet/archive/refs/heads/main.zip) and unpack it, or clone the repository.
-2. Double-click `dualnet-app.pyw`.
+1. Download `dualnet.exe` from the [newest release](https://github.com/Magicianhax/dualnet/releases)
+   and put it where you want to keep it.
+2. Open it. It is not signed yet, so Windows may warn you: choose **More info**,
+   then **Run anyway**.
 3. Accept the administrator prompt. It appears once, and stops Windows from
    dropping Wi-Fi while Ethernet is plugged in.
 
 Closing the window leaves dualnet running in the tray. To stop it, right-click
 the tray icon and choose **Quit**.
+
+### If Smart App Control blocks it
+
+Smart App Control blocks unsigned programs and has no exceptions. Use the Python
+version instead. It looks and works the same.
+
+1. Install [Python 3.12 or newer](https://www.python.org/downloads/windows/).
+2. [Download the ZIP](https://github.com/Magicianhax/dualnet/archive/refs/heads/main.zip) and unpack it.
+3. Double-click `dualnet-app.pyw`.
 
 ## What gets faster
 
@@ -74,15 +84,16 @@ Screenshots show demo traffic.
 
 ## Command line
 
-`dualnet.cmd` runs the same proxy in a terminal, without the window.
+`dualnet-cli.exe`, from the same release, runs the proxy in a terminal without
+the window.
 
 | Command | Effect |
 | --- | --- |
-| `dualnet` | Run until you press Ctrl+C or close the terminal |
-| `dualnet --port 9000` | Use another port |
-| `dualnet --no-sysproxy` | Leave the Windows proxy setting alone, and set the proxy per app |
-| `dualnet off` | Restore your proxy setting after a crash |
-| `dualnet setup` | Keep Wi-Fi connected alongside Ethernet (needs administrator) |
+| `dualnet-cli` | Run until you press Ctrl+C or close the terminal |
+| `dualnet-cli --port 9000` | Use another port |
+| `dualnet-cli --no-sysproxy` | Leave the Windows proxy setting alone, and set the proxy per app |
+| `dualnet-cli off` | Restore your proxy setting after a crash |
+| `dualnet-cli setup` | Keep Wi-Fi connected alongside Ethernet (asks for administrator) |
 
 ## What it changes on your PC
 
@@ -90,7 +101,7 @@ Screenshots show demo traffic.
 | --- | --- |
 | Windows proxy setting | Switching off, quitting, signing out, or the next start after a crash |
 | Startup entry, if you tick **Start with Windows** | Unticking it |
-| Settings, icons and log in `%LOCALAPPDATA%\dualnet` | Deleting the folder |
+| Settings and log in `%LOCALAPPDATA%\dualnet` | Deleting the folder |
 | Policy that keeps Wi-Fi connected | The command below, as administrator |
 
 ```
@@ -99,23 +110,36 @@ reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy" /v fMin
 
 ## Development
 
-You need [uv](https://docs.astral.sh/uv/), [ruff](https://docs.astral.sh/ruff/) and [pyright](https://github.com/microsoft/pyright).
+You need [Rust](https://rustup.rs) with the Visual C++ build tools.
 
 | File | Contents |
 | --- | --- |
-| `dualnet.py` | Link discovery, the proxy, the Windows proxy setting, the command line |
-| `gui.py` | The window and graph |
-| `winui.py` | Tray icon, icon files, theme, startup entry |
+| `src/links.rs` | Finding links and choosing one per connection |
+| `src/proxy.rs` | The HTTP and SOCKS5 proxy |
+| `src/system.rs` | The Windows proxy setting, Wi-Fi policy and startup entry |
+| `src/engine.rs` | Switching the proxy on and off |
+| `src/view.rs` | What the window shows, as plain data |
+| `src/draw.rs` | Drawing it |
+| `src/app.rs` | The window and tray icon |
+| `src/bin/dualnet-cli.rs` | The command line |
 
 ```
-uv sync
-ruff check . && ruff format --check . && pyright
-uv run python -m pytest -q
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                               # add "-- --ignored" for the one that needs the internet
+cargo run --example shots -- docs        # redraws the pictures above
 ```
 
-dualnet is a script rather than an `.exe` because Smart App Control blocks
-unsigned programs, while the python.org build is signed. For the same reason, run
-the tests with `python -m pytest`: the `pytest.exe` that uv creates is unsigned.
+`tests/try-it.ps1` clicks through the real program. It changes Windows settings,
+so it only runs on GitHub, on every push. Pushing a tag such as `v0.2.0` builds
+and publishes a release.
+
+Each release file has a build attestation, which proves it came from this
+repository: `gh attestation verify dualnet.exe -R Magicianhax/dualnet`
+
+The Python version is `dualnet.py`, `gui.py` and `winui.py`. Smart App Control
+allows it because the python.org build is signed. Check it with
+[uv](https://docs.astral.sh/uv/): `uv run python -m pytest -q`
 
 ## License
 

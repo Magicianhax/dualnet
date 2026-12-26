@@ -52,9 +52,9 @@ fn demo() -> View {
     let mut last = (0, 0);
     for i in 0..HISTORY - 2 {
         let t = i as f32;
-        let wave = (t * 0.35).sin() * 0.25 + (t * 0.9).sin() * 0.12;
-        let first = (3.4 + wave) * (t / 5.0).min(1.0);
-        let second = (1.6 - wave) * ((t - 14.0) / 6.0).clamp(0.0, 1.0);
+        let wave = |a: f32, b: f32| (t * a).sin() * 0.2 + (t * b).sin() * 0.12;
+        let first = (3.6 + wave(0.35, 1.7)) * (t / 5.0).min(1.0);
+        let second = (1.7 + wave(0.21, 1.1)) * ((t - 14.0) / 6.0).clamp(0.0, 1.0);
         last = (mb(first), mb(second));
         view.push(vec![(ethernet, last.0), (wifi, last.1)]);
     }

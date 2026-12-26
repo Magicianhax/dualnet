@@ -4,6 +4,11 @@ param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Picture
 $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'This changes Windows settings. Run it on GitHub only.' }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+Add-Type -Namespace Win -Name Api -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string type, string name);
+'@
 
 $app = (Resolve-Path "$Dir\dualnet.exe").Path
 $cli = (Resolve-Path "$Dir\dualnet-cli.exe").Path
@@ -41,11 +46,33 @@ function Invoke-Control([string]$Name) {
 function Test-Checked([string]$Name) {
   (Get-Control $Name).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On'
 }
-function Save-Screen([string]$Name) {
-  $area = [Windows.Forms.SystemInformation]::VirtualScreen
-  $image = New-Object Drawing.Bitmap($area.Width, $area.Height)
-  [Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
-  $image.Save("$((Resolve-Path $Pictures).Path)\$Name.png")
+# The window as Windows shows it, even when something covers it.
+function Get-Picture {
+  $w = Get-Window
+  $area = $w.Current.BoundingRectangle
+  $image = New-Object Drawing.Bitmap([int]$area.Width, [int]$area.Height)
+  $canvas = [Drawing.Graphics]::FromImage($image)
+  $hdc = $canvas.GetHdc()
+  [void][Win.Api]::PrintWindow([IntPtr]$w.Current.NativeWindowHandle, $hdc, 2)
+  $canvas.ReleaseHdc($hdc)
+  $image
+}
+function Save-Window([string]$Name) { (Get-Picture).Save("$((Resolve-Path $Pictures).Path)\$Name.png") }
+# The colour at a point inside a control, such as "0AAC23".
+function Get-Color([string]$Control, [int]$X, [int]$Y) {
+  $w = (Get-Window).Current.BoundingRectangle
+  $c = (Get-Control $Control).Current.BoundingRectangle
+  $pixel = (Get-Picture).GetPixel([int]($c.X - $w.X) + $X, [int]($c.Y - $w.Y) + $Y)
+  '{0:X2}{1:X2}{2:X2}' -f $pixel.R, $pixel.G, $pixel.B
+}
+function Test-SwitchDrawn([bool]$On) {
+  # The knob is white and sits on the right when on. The other side shows the colour.
+  if ($On) { (Get-Color 'dualnet' 14 16) -eq '0AAC23' -and (Get-Color 'dualnet' 36 16) -eq 'FFFFFF' }
+  else { (Get-Color 'dualnet' 36 16) -in 'C8C8C8', '3D3D3D' -and (Get-Color 'dualnet' 14 16) -eq 'FFFFFF' }
+}
+function Test-BoxDrawn([bool]$Ticked) {
+  $blue = (Get-Color 'Start with Windows' 12 7) -in '257DE0', '338CED'
+  $blue -eq $Ticked -and (Get-Color 'Start with Windows' 4 12) -notin 'FFFFFF', '191919'
 }
 function Test-Fetch([string]$Proxy, [string]$Url) {
   $code = curl.exe -s -o NUL -w '%{http_code}' --max-time 15 -x $Proxy $Url
@@ -66,7 +93,9 @@ Test-That 'plain HTTP works through it' { Test-Fetch 'http://127.0.0.1:8080' 'ht
 Test-That 'SOCKS5 works through it' { Test-Fetch 'socks5h://127.0.0.1:8080' 'https://example.com/' }
 $job = Start-Job { curl.exe -s -o NUL -w '%{size_download}' --max-time 20 -x http://127.0.0.1:8080 'https://speed.cloudflare.com/__down?bytes=50000000' }
 Start-Sleep 3
-Save-Screen 'on'
+Save-Window 'on'
+Test-That 'the switch is drawn as on' { Test-SwitchDrawn $true }
+Test-That 'the checkbox is drawn empty' { Test-BoxDrawn $false }
 Test-That 'a 50 MB download arrives whole' { ($job | Wait-Job -Timeout 25 | Receive-Job) -eq '50000000' } 1
 
 $second = Start-Process $app -PassThru
@@ -76,12 +105,15 @@ Invoke-Control 'dualnet'
 Test-That 'the switch turns it off' { -not (Test-Checked 'dualnet') }
 Test-That 'the proxy setting is back' { (Get-Proxy) -eq 'off' }
 Test-That 'nothing listens any more' { -not (Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue) }
-Save-Screen 'off'
+Test-That 'the switch is drawn as off' { Test-SwitchDrawn $false }
+Save-Window 'off'
 Invoke-Control 'dualnet'
 Test-That 'the switch turns it on again' { (Get-Proxy) -eq '127.0.0.1:8080' }
 
 Invoke-Control 'Start with Windows'
 Test-That 'Start with Windows adds an entry' { (Get-ItemProperty $run).dualnet -eq "`"$app`" --tray" }
+Test-That 'and is drawn ticked' { Test-BoxDrawn $true }
+Save-Window 'ticked'
 Invoke-Control 'Start with Windows'
 Test-That 'and removes it' { $null -eq (Get-ItemProperty $run).dualnet }
 
@@ -109,6 +141,22 @@ $process = Start-Process $app '--tray' -PassThru
 Test-That 'the next start cleans up after a crash, even when off' { (Get-Proxy) -eq 'off' }
 Stop-Process -Id $process.Id -Force
 $process.WaitForExit()
+
+# The tray menu. Windows gives no way to click another program's tray icon, so
+# this sends the message that a right-click on it would.
+Set-Content "$data\settings.json" '{"enabled": true}'
+$process = Start-Process $app '--tray' -PassThru
+Test-That 'it is on again' { (Get-Proxy) -eq '127.0.0.1:8080' }
+$window = [Win.Api]::FindWindow('dualnet.tray', $null)
+[void][Win.Api]::PostMessage($window, 0x8001, [IntPtr]1, [IntPtr]0x205)
+Test-That 'the tray menu opens' { [Win.Api]::FindWindow('#32768', $null) -ne [IntPtr]::Zero }
+$menu = [Windows.Automation.AutomationElement]::FromHandle([Win.Api]::FindWindow('#32768', $null))
+$items = $menu.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
+Write-Host "       it offers: $(($items | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ', ')"
+$quit = $items | Where-Object { $_.Current.Name -eq 'Quit' }
+$quit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+Test-That 'Quit ends it' { $process.HasExited }
+Test-That 'and puts the proxy setting back' { (Get-Proxy) -eq 'off' }
 
 $process = Start-Process $cli '--port 9123 --no-sysproxy' -PassThru -WindowStyle Hidden
 Test-That 'the terminal version works on another port' { Test-Fetch 'http://127.0.0.1:9123' 'https://example.com/' } 20
