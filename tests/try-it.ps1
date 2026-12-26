@@ -153,10 +153,17 @@ Test-That 'the tray menu opens' { [Win.Api]::FindWindow('#32768', [IntPtr]::Zero
 $menu = [Windows.Automation.AutomationElement]::FromHandle([Win.Api]::FindWindow('#32768', [IntPtr]::Zero))
 $items = $menu.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
 Write-Host "       it offers: $(($items | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ', ')"
-$quit = $items | Where-Object { $_.Current.Name -eq 'Quit' }
-$quit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+# By keyboard, because a click would land on whatever covers the menu: up from
+# nothing selects the last entry, Quit.
+foreach ($key in 0x26, 0x0D) { [void][Win.Api]::PostMessage($window, 0x100, [IntPtr]$key, [IntPtr]0) }
 Test-That 'Quit ends it' { $process.HasExited }
+if (-not $process.HasExited) {
+  $open = [Win.Api]::FindWindow('#32768', [IntPtr]::Zero) -ne [IntPtr]::Zero
+  $process.Refresh()
+  Write-Host "       menu still open: $open, responding: $($process.Responding), proxy: $(Get-Proxy)"
+}
 Test-That 'and puts the proxy setting back' { (Get-Proxy) -eq 'off' }
+if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force; & $cli off } # keep the next checks separate
 
 $process = Start-Process $cli '--port 9123 --no-sysproxy' -PassThru -WindowStyle Hidden
 Test-That 'the terminal version works on another port' { Test-Fetch 'http://127.0.0.1:9123' 'https://example.com/' } 20
