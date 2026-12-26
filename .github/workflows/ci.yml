@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check
         shell: bash
         run: |
@@ -26,7 +26,7 @@ jobs:
       - run: cargo test --locked -- --ignored
       - name: Draw the pictures
         run: cargo run --locked --example shots -- pictures
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pictures
@@ -37,7 +37,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
         shell: bash
         run: |
@@ -45,7 +45,7 @@ jobs:
           cargo build --release --locked
           mkdir dist && cp target/release/dualnet.exe target/release/dualnet-cli.exe dist/
           cd dist && sha256sum *.exe | tee SHA256SUMS.txt && ls -l
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dualnet
           path: dist
@@ -60,16 +60,48 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: dualnet
           path: dist
       - shell: powershell
         run: tests\try-it.ps1 -Dir dist -Pictures pictures
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pictures-${{ matrix.os }}
           path: pictures
           retention-days: 7
+
+  # The tag's message becomes the release notes. A tag such as v1.0.0-beta.1
+  # becomes a pre-release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build, try-it]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          grep -qx "version = \"${TAG#v}\"" Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          name: dualnet
+          path: dist
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.exe
+      - name: Publish
+        run: |
+          case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$TAG" dist/* --verify-tag "$kind" --title "dualnet ${TAG#v}" --notes-from-tag

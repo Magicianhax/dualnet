@@ -7,7 +7,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, Sy
 Add-Type -Namespace Win -Name Api -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string type, string name);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string type, IntPtr anyName);
 '@
 
 $app = (Resolve-Path "$Dir\dualnet.exe").Path
@@ -147,10 +147,10 @@ $process.WaitForExit()
 Set-Content "$data\settings.json" '{"enabled": true}'
 $process = Start-Process $app '--tray' -PassThru
 Test-That 'it is on again' { (Get-Proxy) -eq '127.0.0.1:8080' }
-$window = [Win.Api]::FindWindow('dualnet.tray', $null)
+$window = [Win.Api]::FindWindow('dualnet.tray', [IntPtr]::Zero)
 [void][Win.Api]::PostMessage($window, 0x8001, [IntPtr]1, [IntPtr]0x205)
-Test-That 'the tray menu opens' { [Win.Api]::FindWindow('#32768', $null) -ne [IntPtr]::Zero }
-$menu = [Windows.Automation.AutomationElement]::FromHandle([Win.Api]::FindWindow('#32768', $null))
+Test-That 'the tray menu opens' { [Win.Api]::FindWindow('#32768', [IntPtr]::Zero) -ne [IntPtr]::Zero }
+$menu = [Windows.Automation.AutomationElement]::FromHandle([Win.Api]::FindWindow('#32768', [IntPtr]::Zero))
 $items = $menu.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
 Write-Host "       it offers: $(($items | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ', ')"
 $quit = $items | Where-Object { $_.Current.Name -eq 'Quit' }
